@@ -1,0 +1,13 @@
+Gradvia - how to run
+======================
+1. Open Command Prompt in this folder (Documents\phd_app)
+2. py -m pip install -r requirements.txt     (first time, and again after updates: adds spelling help)
+3. py -m streamlit run app.py
+
+OPTIONAL, BUT GIVES MORE EMAILS (one time, only for you):
+- Get a free key at https://brave.com/search/api/
+- Create a text file named  brave_key.txt  in this folder and paste the key in it. Nothing else.
+- Restart the app. Users never see or type the key.
+
+Without the key the app still shows public emails from ORCID and gives direct links
+(official page, LinkedIn, Google Scholar, DBLP, ORCID) on every professor.
