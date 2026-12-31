@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 API = "https://commons.wikimedia.org/w/api.php"
-UA = "Gradvia/0.1 (educational research tool; Wikimedia Commons reader)"
+UA = "Gradvia/0.1 (https://github.com/Gaurav2005-gif/gradvia; educational research tool) python-requests"
 CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_cache.json")
 CACHE_DAYS = 7
 
