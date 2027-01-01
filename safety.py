@@ -328,55 +328,85 @@ _LIVE_JS = r"""
     Object.getOwnPropertyDescriptor(proto, "value").set.call(field, mask(value));
     field.dispatchEvent(new window.parent.Event("input", { bubbles: true }));
   }
+  var MOBILE = /Android|iPhone|iPad|Mobile/i.test(window.navigator.userAgent || "");
+  function place(b, field){ b.style.top = (field.offsetTop + 6) + "px"; }
   function attach(box){
-    if (box.querySelector(".pm-mic")) return;
     var field = box.querySelector("textarea, input[type=text]");
     if (!field) return;
+    var have = box.querySelector(".pm-mic");
+    if (have) { place(have, field); return; }
     var lab = (field.getAttribute("aria-label") || "").toLowerCase();
     if (lab.indexOf("email") >= 0 || lab.indexOf("password") >= 0) return;
     var b = doc.createElement("button");
     b.type = "button"; b.className = "pm-mic"; b.textContent = "\uD83C\uDF99\uFE0F";
-    b.title = SR ? "Click and speak. Click again to stop." : "Voice typing needs Chrome or Edge";
+    b.title = SR ? "Tap and speak. Tap again to stop." : "Voice typing needs Chrome or Edge";
     if (!SR) { b.style.opacity = ".4"; }
     box.style.position = "relative";
     field.style.paddingRight = "40px";
     box.appendChild(b);
-    var rec = null, listening = false, tip = null;
-    function stopUI(){
-      listening = false; b.classList.remove("on"); b.textContent = "\uD83C\uDF99\uFE0F";
-      if (tip) { tip.remove(); tip = null; }
+    place(b, field);
+    var rec = null, listening = false, tip = null, base = "", committed = "";
+    function say(msg){
+      if (!tip) { tip = doc.createElement("div"); tip.className = "pm-mic-tip"; box.appendChild(tip); }
+      tip.textContent = msg; tip.style.top = (field.offsetTop + 10) + "px";
     }
-    b.addEventListener("click", function(ev){
-      ev.preventDefault();
-      if (!SR) { return; }
-      if (listening) { rec.stop(); return; }
+    function stopUI(keepTip){
+      listening = false; b.classList.remove("on"); b.textContent = "\uD83C\uDF99\uFE0F";
+      if (tip && !keepTip) { tip.remove(); tip = null; }
+    }
+    function finish(){
+      stopUI(false);
+      try { field.focus(); field.blur(); } catch (x) {}   // lets Streamlit read the new text
+    }
+    function begin(){
       rec = new SR();
       rec.lang = D.lang || window.parent.navigator.language || "en-US";
-      rec.continuous = true; rec.interimResults = true;
-      var base = field.value;
+      // phones: one phrase at a time, restarted automatically (continuous mode repeats words on Android)
+      rec.continuous = !MOBILE; rec.interimResults = !MOBILE;
       rec.onresult = function(e){
         var fin = "", interim = "";
-        for (var i = 0; i < e.results.length; i++){
+        for (var i = e.resultIndex; i < e.results.length; i++){
           var tr = e.results[i][0].transcript;
           if (e.results[i].isFinal) fin += tr + " "; else interim += tr;
         }
-        var spoken = (fin + interim).replace(/\s+/g, " ").trim();
-        setVal(field, base ? (base.replace(/\s+$/,"") + " " + spoken) : spoken);
+        if (MOBILE) {
+          if (fin) committed = (committed + " " + fin).replace(/\s+/g, " ").trim();
+          var shown = committed;
+        } else {
+          var all = "";
+          for (var k = 0; k < e.results.length; k++) all += e.results[k][0].transcript + (e.results[k].isFinal ? " " : "");
+          var shown = all.replace(/\s+/g, " ").trim();
+        }
+        var spoken = shown.replace(/\s+/g, " ").trim();
+        setVal(field, base ? (base.replace(/\s+$/,"") + (spoken ? " " + spoken : "")) : spoken);
       };
       rec.onerror = function(e){
-        stopUI();
-        if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
-          b.title = "Microphone blocked. Allow it in the browser address bar, then try again.";
-        }
+        var err = e && e.error;
+        if (err === "no-speech" || err === "aborted") return;     // just restart or stop quietly
+        if (err === "not-allowed" || err === "service-not-allowed") {
+          listening = false; stopUI(true);
+          say("Microphone is blocked. Tap the lock icon in the address bar, allow Microphone, then try again.");
+        } else if (err === "network") {
+          listening = false; stopUI(true);
+          say("Voice typing needs an internet connection.");
+        } else { listening = false; stopUI(true); say("Voice typing stopped (" + (err || "error") + ").") }
+        setTimeout(function(){ if (tip && !listening) { tip.remove(); tip = null; } }, 6000);
       };
       rec.onend = function(){
-        stopUI();
-        try { field.focus(); field.blur(); } catch (x) {}   // lets Streamlit read the new text
+        if (listening && MOBILE) { setTimeout(function(){ if (listening) { try { begin(); } catch (x) { finish(); } } }, 150); return; }
+        if (listening) { finish(); return; }
+        try { field.focus(); field.blur(); } catch (x) {}
       };
-      try { rec.start(); } catch (x) { return; }
+      rec.start();
+    }
+    b.addEventListener("click", function(ev){
+      ev.preventDefault();
+      if (!SR) { say("Voice typing needs Chrome or Edge. You can use the mic key on your keyboard instead."); setTimeout(function(){ if (tip) { tip.remove(); tip = null; } }, 5000); return; }
+      if (listening) { listening = false; try { rec.stop(); } catch (x) {} finish(); return; }
+      base = field.value; committed = "";
+      try { begin(); } catch (x) { say("Could not start the microphone."); return; }
       listening = true; b.classList.add("on"); b.textContent = "\u23F9";
-      tip = doc.createElement("div"); tip.className = "pm-mic-tip"; tip.textContent = "Listening...";
-      box.appendChild(tip);
+      say("Listening...");
     });
   }
   function scan(){
@@ -390,8 +420,23 @@ _LIVE_JS = r"""
 
 
 def live_mask_script(lang=""):
-    """JavaScript that replaces abusive words with stars the moment they are typed (no need to click away)."""
+    """JavaScript that hides abusive words the moment they are typed, and adds the microphone buttons.
+
+    The code is placed in the page itself, not in the small helper frame, because Streamlit removes that
+    frame on every page switch, and a removed frame stops the microphone buttons from appearing.
+    """
     import json
     data = {"words": sorted(LATIN_WORDS), "phrases": LATIN_PHRASES, "stems": STRONG_STEMS, "other": OTHER_SCRIPT,
             "lang": lang}
-    return _LIVE_JS.replace("__DATA__", json.dumps(data, ensure_ascii=False))
+    inner = _LIVE_JS.replace("__DATA__", json.dumps(data, ensure_ascii=False))
+    inner = inner.replace("<script>", "", 1).rsplit("</script>", 1)[0]
+    inner = inner.replace("window.parent", "W")
+    code = "(function(W){" + inner + "})(window);"
+    lit = json.dumps(code).replace("</", "<\\/")
+    return (
+        "<script>(function(){var CODE=" + lit + ";"
+        "try{var W=window.parent,d=W.document;if(d.getElementById('pm-live-js'))return;"
+        "var s=d.createElement('script');s.id='pm-live-js';s.text=CODE;d.head.appendChild(s);}"
+        "catch(e){try{(new Function('window',CODE))(window.parent);}catch(e2){}}"
+        "})();</script>"
+    )

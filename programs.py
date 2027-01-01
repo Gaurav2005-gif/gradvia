@@ -21,11 +21,20 @@ _TERM_CTX = re.compile(r"admission|admit|apply|application|deadline|start|enter|
 _NUMWORD = {"one": 1, "two": 2, "three": 3, "four": 4, "1": 1, "2": 2, "3": 3, "4": 4}
 
 
-def program_links(university, field_name, domain=""):
+LEVELS = {"phd": ("PhD", "PhD"), "master": ("Master's", "master's degree"), "bachelor": ("Bachelor's", "bachelor's undergraduate"),
+          "diploma": ("Diploma or certificate", "diploma certificate")}
+
+
+def level_words(level):
+    """(label to show, words to search for) for a course level."""
+    return LEVELS.get(level or "phd", LEVELS["phd"])
+
+
+def program_links(university, field_name, domain="", level="phd"):
     """Search links the student can always open, even without a search key."""
     def g(q):
         return "https://www.google.com/search?q=" + quote_plus(q)
-    base = f"{university} PhD {field_name}"
+    base = f"{university} {level_words(level)[1]} {field_name}".replace("  ", " ")
     site = f" site:{domain}" if domain else ""
     return [
         {"label": "Admissions and requirements", "url": g(f"{base} admissions requirements{site}")},
@@ -228,12 +237,13 @@ def extract_program(pages):
     return out
 
 
-def program_info(university, domain, field_name, brave_key, start_term=""):
-    """Look up the PhD program pages of one university. Always returns a dict with a `status`."""
+def program_info(university, domain, field_name, brave_key, start_term="", level="phd"):
+    """Look up the program pages (PhD, master's, bachelor's or diploma) of one university. Always returns a dict with a `status`."""
     info = {"status": "no_key", "pages": [], "title": "", "url": ""}
     if not brave_key:
         return info
-    query = f"{university} PhD {field_name} admissions requirements deadline" + (f" site:{domain}" if domain else "")
+    query = (f"{university} {level_words(level)[1]} {field_name} admissions requirements deadline".replace("  ", " ")
+             + (f" site:{domain}" if domain else ""))
     try:
         core._brave_throttle()
         r = requests.get("https://api.search.brave.com/res/v1/web/search", params={"q": query, "count": 8},
@@ -284,12 +294,12 @@ def term_check(info, start_term):
     return "⚠️", f"No {season} intake found. Terms found: {', '.join(terms)}" + (" (Fall only)" if info.get("fall_only") else "")
 
 
-def enrich_programs(unis, field_name, brave_key, start_term="", on_progress=None):
+def enrich_programs(unis, field_name, brave_key, start_term="", on_progress=None, level="phd"):
     """unis = [{"university", "domain"}]. Returns {university: info}."""
     out, done = {}, 0
 
     def one(u):
-        return u["university"], program_info(u["university"], u.get("domain", ""), field_name, brave_key, start_term)
+        return u["university"], program_info(u["university"], u.get("domain", ""), field_name, brave_key, start_term, level)
 
     with ThreadPoolExecutor(max_workers=4) as ex:
         for name, info in ex.map(one, unis):

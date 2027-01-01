@@ -8,7 +8,9 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 import finder_core as core
+import i18n
 import internships
+import limiter
 import programs
 import ui
 
@@ -24,13 +26,29 @@ brave_key = core.get_brave_key()
 goal, start = state.get("goal", "PhD"), state.get("start", "")
 uni_mode = goal == "University programs"
 
+t = i18n.t
+if goal != "Internship":
+    _terms = core.start_terms()
+    _opts = _terms if start in _terms or not start else [start] + _terms
+    with st.expander("✏️ " + t("Edit without starting over")):
+        _new_start = st.selectbox(t("Start term"), _opts, index=_opts.index(start) if start in _opts else 0,
+                                  key=f"ed_start_{state.get('pulled', '')}")
+        st.caption("A new start term re-checks each professor's page for it. To change field, place or topic use Edit search; "
+                   "your answers stay in the form.")
+    if _new_start != start:
+        state["start"] = _new_start
+        state["summary"]["Start"] = _new_start
+        st.session_state.pop("contacts", None)
+        st.session_state["f_start"] = _new_start
+        st.rerun()
+
 ui.nav("Results")
 top_l, top_rf, top_r = st.columns([5, 1.3, 1])
 with top_l:
     chips = "".join(f'<span class="chip">{ui.e(k)}: <b>{ui.e(v)}</b></span>' for k, v in state["summary"].items())
-    st.markdown(f'<div class="rhead"><h1>Your matches</h1></div><div class="chips">{chips}</div>',
+    st.markdown(f'<div class="rhead"><h1>{t("Your matches")}</h1></div><div class="chips">{chips}</div>',
                 unsafe_allow_html=True)
-if top_rf.button("🔄 Refresh live data", width="stretch", help="Run the search again right now with the newest data."):
+if top_rf.button(t("🔄 Refresh live data"), width="stretch", help="Run the search again right now with the newest data."):
     import time as _t
     with st.spinner("Pulling the newest data..."):
         interest_, kw_ = state["args"]
@@ -39,13 +57,14 @@ if top_rf.button("🔄 Refresh live data", width="stretch", help="Run the search
     for k_ in ("contacts", "programs", "int_programs"):
         st.session_state.pop(k_, None)
     st.rerun()
-if top_r.button("← New search", width="stretch"):
+if top_r.button(t("✏️ Edit search"), width="stretch", help="Go back to the form. Your answers are still there."):
     st.switch_page("search_page.py")
 
 st.caption(f"🕒 Data pulled live from OpenAlex, ORCID and official university pages at {state.get('pulled', 'search time')}. "
            "Press Refresh to get the newest.")
 for n in res["notes"]:
     st.caption(f"ℹ️ {n}")
+limiter.own_key_box()
 if goal == "Internship":
     view = st.radio("View", ["Programs and deadlines", "Labs and professors"], horizontal=True, key="int_view",
                     label_visibility="collapsed")
@@ -56,15 +75,16 @@ if goal == "Internship":
         st.caption("Each program page is found and read live. Dates and eligibility are copied from the page with a link, "
                    "never guessed. Many labs take interns by email without any posted dates; see Labs and professors.")
         if "int_programs" not in st.session_state:
-            if brave_key:
+            key_ = limiter.allow(len(internships.pick_seeds(state.get("country_code", ""))) + 2)
+            if key_:
                 bar_ = st.progress(0.0, text="Reading program pages...")
                 st.session_state["int_programs"] = internships.find_programs(
-                    state.get("country_code", ""), state.get("country_name", ""), state.get("field_name", "Computer Science"),
-                    brave_key, on_progress=lambda i, n: bar_.progress(i / n, text=f"Program pages: {i} of {n}"))
+                    state.get("country_code", ""), state.get("country_name", ""), core.field_query(state.get("field_name", "Computer Science")),
+                    key_, on_progress=lambda i, n: bar_.progress(i / n, text=f"Program pages: {i} of {n}"))
                 bar_.empty()
             else:
                 st.session_state["int_programs"] = internships.find_programs(
-                    state.get("country_code", ""), state.get("country_name", ""), state.get("field_name", "Computer Science"), "")
+                    state.get("country_code", ""), state.get("country_name", ""), core.field_query(state.get("field_name", "Computer Science")), "")
         progs_ = st.session_state["int_programs"]
         n_found = sum(1 for p in progs_ if p.get("status") == "found")
         n_dates = sum(1 for p in progs_ if p.get("window"))
@@ -106,9 +126,10 @@ if res.get("best_sim", 1) < 0.08:
 
 # contact details for everyone: runs once per search (University mode loads them on request)
 if "contacts" not in st.session_state and not uni_mode:
+    key_ = limiter.allow(len(rows))
     bar = st.progress(0.0, text="Collecting contact details...")
     st.session_state["contacts"] = core.enrich_contacts(
-        rows, brave_key, on_progress=lambda i, n: bar.progress(i / n, text=f"Contact details: {i} of {n}"),
+        rows, key_, on_progress=lambda i, n: bar.progress(i / n, text=f"Contact details: {i} of {n}"),
         mailto=st.session_state.get("_mailto", ""), start=start)
     bar.empty()
 contacts = st.session_state.get("contacts", {})
@@ -151,11 +172,12 @@ if uni_mode:
                    "so confirm on the official page before you apply.")
         unis = res["universities"][:N_PROG]
         if "programs" not in st.session_state:
-            if brave_key:
+            key_ = limiter.allow(len(unis))
+            if key_:
                 bar = st.progress(0.0, text="Reading admission pages...")
                 st.session_state["programs"] = programs.enrich_programs(
                     [{"university": x["university"], "domain": domains.get(x["university"], "")} for x in unis],
-                    state["summary"].get("Field", ""), brave_key, start,
+                    core.field_query(state["summary"].get("Field", "")), key_, start,
                     on_progress=lambda i, n: bar.progress(i / n, text=f"Admission pages: {i} of {n}"))
                 bar.empty()
             else:
@@ -175,7 +197,7 @@ if uni_mode:
                 continue
             profs = [p for p in rows if p["institution"] == x["university"]]
             dom = domains.get(x["university"], "")
-            st.markdown(ui.program_card(x, dom, info, programs.program_links(x["university"], state["summary"].get("Field", ""), dom),
+            st.markdown(ui.program_card(x, dom, info, programs.program_links(x["university"], core.field_query(state["summary"].get("Field", "")), dom),
                                         profs, icon, msg), unsafe_allow_html=True)
             shown_u += 1
         if not shown_u:
@@ -188,9 +210,10 @@ with tab_prof:
     if uni_mode and "contacts" not in st.session_state:
         st.info("Emails, labs and recruiting signals are loaded on request so the program list stays fast.")
         if st.button("Load emails, labs and recruiting info"):
+            key_ = limiter.allow(len(rows))
             bar = st.progress(0.0, text="Collecting contact details...")
             st.session_state["contacts"] = core.enrich_contacts(
-                rows, brave_key, on_progress=lambda i, n: bar.progress(i / n, text=f"Contact details: {i} of {n}"),
+                rows, key_, on_progress=lambda i, n: bar.progress(i / n, text=f"Contact details: {i} of {n}"),
                 mailto=st.session_state.get("_mailto", ""), start=start)
             st.rerun()
     f1, f2, f3, f4, f5, f6 = st.columns([2, 1, 1, 1, 1, 1])

@@ -30,7 +30,9 @@ from sklearn.metrics.pairwise import cosine_similarity
 API = "https://api.openalex.org"
 
 # OpenAlex "fields" (top level of its topic tree)
+ALL_FIELDS = "All fields"
 FIELDS = {
+    ALL_FIELDS: None,
     "Computer Science": 17,
     "Engineering": 22,
     "Mathematics": 26,
@@ -45,6 +47,9 @@ FIELDS = {
     "Medicine": 27,
     "Pharmacology, Toxicology and Pharmaceutics": 30,
     "Health Professions": 36,
+    "Nursing": 29,
+    "Dentistry": 35,
+    "Veterinary": 34,
     "Environmental Science": 23,
     "Earth and Planetary Sciences": 19,
     "Energy": 21,
@@ -111,8 +116,15 @@ def api_get(path, params, mailto=""):
 
 # ---------- menus ----------
 
+def field_query(name):
+    """Field name for web searches and text: empty when the person chose 'All fields'."""
+    return "" if (name or "") in ("", ALL_FIELDS) else name
+
+
 def get_subfields(field_id, mailto=""):
     """Return {name: id} for a field. Live from OpenAlex, static fallback for CS."""
+    if not field_id:
+        return {}
     try:
         data = api_get(
             "subfields",
@@ -766,7 +778,7 @@ def browse_universities(field_id, subfield_ids=(), country_code=None, region="",
     info = {}
     for k in range(0, len(order), 50):
         data = api_get("institutions", {"filter": "openalex:" + "|".join(order[k:k + 50]), "per-page": 50,
-                                        "select": "id,display_name,country_code,homepage_url,geo,type"}, mailto)
+                                        "select": "id,display_name,country_code,homepage_url,geo,type,works_count,cited_by_count,summary_stats"}, mailto)
         for i in data.get("results", []):
             info[short_id(i["id"])] = i
     unis = []
@@ -778,7 +790,10 @@ def browse_universities(field_id, subfield_ids=(), country_code=None, region="",
             continue
         geo = i.get("geo") or {}
         host = urlparse(i.get("homepage_url") or "").hostname or ""
+        ss = i.get("summary_stats") or {}
         unis.append({"university": i.get("display_name") or names.get(iid, ""), "inst_id": iid, "papers": counts[iid],
+                     "h_index": ss.get("h_index") or 0, "citedness": ss.get("2yr_mean_citedness") or 0,
+                     "all_works": i.get("works_count") or 0,
                      "domain": base_domain(host) if host else "", "region": geo.get("region") or "",
                      "city": geo.get("city") or ""})
         if len(unis) >= limit:
@@ -795,9 +810,24 @@ def browse_universities(field_id, subfield_ids=(), country_code=None, region="",
     with ThreadPoolExecutor(max_workers=4) as ex:
         for u, sf in zip(unis, ex.map(subs, unis)):
             u["subfields"] = sf
+    for n_, u in enumerate(unis, 1):
+        u["rank"] = n_
     notes.append(f"Ranked by number of papers published since {since_year}. This shows where research is strongest, "
-                 "not an official list of PhD tracks.")
+                 "not an official list of programs.")
     return {"unis": unis, "notes": notes}
+
+
+def ranking_links(university, field_name=""):
+    """Search links to the well-known official rankings. Gradvia does not copy their tables."""
+    from urllib.parse import quote_plus as q
+    f = f" {field_name}" if field_name else ""
+    g = lambda text: "https://www.google.com/search?q=" + q(text)
+    return [
+        {"label": "QS ranking", "url": g(f"QS World University Rankings {university}{f}")},
+        {"label": "Times Higher Education", "url": g(f"Times Higher Education ranking {university}{f}")},
+        {"label": "US News", "url": g(f"US News Best Global Universities {university}{f}")},
+        {"label": "ShanghaiRanking", "url": g(f"ShanghaiRanking ARWU {university}{f}")},
+    ]
 
 
 # ---------- places (state / city dropdowns) ----------
@@ -980,7 +1010,8 @@ SEASONS = ("Spring", "Summer", "Fall")
 
 def start_terms(today=None):
     """Chronological list of intake terms, from next Fall for four years (e.g. 'Fall 2027' ... 'Fall 2030')."""
-    y = (today or date.today()).year + 1
+    d = today or date.today()
+    y = d.year if d.month <= 7 else d.year + 1   # before August, this year's Fall is still ahead
     out = [f"Fall {y}"]
     for yy in range(y + 1, y + 4):
         out += [f"Spring {yy}", f"Summer {yy}", f"Fall {yy}"]

@@ -46,6 +46,8 @@ html, body, [class*="css"] {font-family: Inter, "Segoe UI", system-ui, sans-seri
   padding:18px 20px !important; box-shadow:0 8px 0 #1F2340;}
 .formtitle {font-size:1.3rem; font-weight:800;}
 .formsub {color:#5A6285; font-size:.92rem; margin-bottom:8px;}
+.mic-hint {display:none; color:#5A6285; font-size:.82rem; margin:-4px 0 6px;}
+@media (pointer:coarse) {.mic-hint {display:block;}}
 .stButton>button[kind="primary"], .stFormSubmitButton>button[kind="primary"] {
   background:#6D4AFF; border:2px solid #1F2340; color:#fff; font-weight:800; padding:.7rem 1rem;
   border-radius:14px; font-size:1.05rem; box-shadow:0 4px 0 #1F2340;}
@@ -485,8 +487,15 @@ def program_card(uni, domain, info, links, profs, term_icon, term_msg, browse=Fa
     if browse:
         chips = "".join(f'<span class="bd unk">{e(s["name"])} · {s["count"]:,}</span>' for s in uni.get("subfields", [])[:4])
         where = ", ".join(x for x in (uni.get("city"), uni.get("region")) if x)
+        extra = []
+        if uni.get("rank"):
+            extra.append(f'research output rank #{uni["rank"]}')
+        if uni.get("h_index"):
+            extra.append(f'h-index {uni["h_index"]:,}')
+        if uni.get("all_works"):
+            extra.append(f'{uni["all_works"]:,} papers in total')
         head = (f'<div class="ph1">{logo_img(domain)}<div><div class="pname">{e(uni["university"])}</div>'
-                f'<div class="psub">{e(where)}</div></div>'
+                f'<div class="psub">{e(" · ".join(x for x in [where] + extra if x))}</div></div>'
                 f'<div class="pscore">{uni["papers"]:,}<small>recent papers in this field</small></div></div>'
                 + (f'<div class="badges" style="margin-top:8px"><span class="psub" style="margin-right:4px">Most active in:</span>{chips}</div>' if chips else ""))
     else:
@@ -525,7 +534,7 @@ def program_card(uni, domain, info, links, profs, term_icon, term_msg, browse=Fa
                  'Read live ' + e(info.get("checked", "")) + (f'; page last modified {e(info["modified"])}' if info.get("modified") else "") +
                  '. Pages change, so confirm on the official page before you apply.</div>')
     elif status == "no_key":
-        body = '<div class="nomail">Add the search key to let the app read this university\'s admission pages. Use the links below for now.</div>'
+        body = '<div class="nomail">This university\'s admission pages were not read in this search (no search key, or today\'s free limit is used). Use the links below.</div>'
     elif status == "search_error":
         body = '<div class="nomail">Could not look this up right now. Use the links below.</div>'
     else:
@@ -557,7 +566,7 @@ def internship_card(p):
                 + (f'; page last modified {e(p["modified"])}' if p.get("modified") else "")
                 + '. Dates change every year, so confirm on the official page.</div>')
     elif p.get("status") == "no_key":
-        body = '<div class="nomail">Add the search key to let the app read the official page. Use the link below for now.</div>'
+        body = '<div class="nomail">This program page was not read in this search (no search key, or today\'s free limit is used). Use the link below.</div>'
     elif p.get("status") == "search_error":
         body = '<div class="nomail">Could not look this up right now. Use the link below.</div>'
     else:
